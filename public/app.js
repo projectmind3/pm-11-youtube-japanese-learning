@@ -227,7 +227,7 @@
     form.appendChild(field('YouTube 视频链接', 'f-url', [urlInput, urlErr,
       el('div', { class: 'field-hint', text: '可留空；支持 youtube.com 或 youtu.be 链接' })]));
     form.appendChild(field('翻译文件（.md / .markdown）', 'f-file', [
-      el('div', { class: 'file-row' }, [pickBtn, removeBtn, fileInput, fileName]), fileErr]));
+      el('div', { class: 'file-row' }, [fileInput, pickBtn, removeBtn, fileName]), fileErr]));
 
     var saveBtn = el('button', { type: 'submit', class: 'btn btn-primary', text: '保存' });
     var cancel = el('a', { href: '#/', class: 'btn', text: '取消' });
