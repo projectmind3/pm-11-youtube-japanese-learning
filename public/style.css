@@ -149,3 +149,50 @@ h1.page-title { font-size: 22px; margin: 0 0 12px; line-height: 1.4; }
 @media (min-width: 768px) {
   .app-main { padding: 24px 16px; }
 }
+
+/* Keep native controls in step with the browser's selected appearance. */
+html { color-scheme: light dark; }
+
+:focus-visible { outline: 2px solid #1a62c9; outline-offset: 2px; }
+.btn:hover:not(:disabled), .card:hover { border-color: #78818f; }
+.btn:active:not(:disabled) { filter: brightness(.92); }
+.btn-primary:hover:not(:disabled) { background: #1452a9; border-color: #1452a9; }
+.btn-danger:hover:not(:disabled) { background: #a91f1f; border-color: #a91f1f; }
+
+@media (prefers-color-scheme: dark) {
+  body { color: #ededed; background: #111; }
+  a { color: #8abaff; }
+  .app-header { background: #1b1b1b; border-color: #444; }
+  .app-title { color: #ededed; }
+
+  .btn { color: #ededed; background: #292929; border-color: #777; }
+  .btn-primary { color: #fff; background: #245aab; border-color: #659de9; }
+  .btn-danger { color: #fff; background: #a52424; border-color: #e47777; }
+  .btn:hover:not(:disabled), .card:hover { border-color: #bdbdbd; }
+  .btn-primary:hover:not(:disabled) { background: #316fc7; border-color: #a4c9ff; }
+  .btn-danger:hover:not(:disabled) { background: #c33636; border-color: #ffb0b0; }
+  .btn:active:not(:disabled) { filter: brightness(1.2); }
+
+  .card, .markdown-body { background: #1b1b1b; border-color: #444; }
+  .card-meta, .notice, .field-hint { color: #bbb; }
+  .badge-yes { background: #1d4827; color: #b4e7bd; }
+  .badge-no { background: #393939; color: #dedede; }
+  .error-msg { color: #ffc5c5; background: #522121; }
+  .field-error { color: #ffaaaa; }
+  .file-name { color: #d0d0d0; }
+  .input { color: #ededed; background: #242424; border-color: #888; }
+  .input::placeholder { color: #aaa; }
+  :focus-visible, .input:focus { outline-color: #8abaff; }
+
+  .md-h1, .md-h2, .markdown-body hr { border-color: #555; }
+  .md-h6 { color: #bdbdbd; }
+  .md-quote, .markdown-body blockquote {
+    color: #d0d0d0;
+    border-color: #888;
+    background: #292929;
+  }
+  .md-code, .markdown-body code { background: #303030; }
+  .markdown-body pre > code { background: none; }
+  .md-table th, .md-table td { border-color: #666; }
+  .md-table th { background: #303030; }
+}
