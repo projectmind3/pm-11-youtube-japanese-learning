@@ -2,5 +2,11 @@
   "name": "pm-11-youtube-japanese-learning",
   "version": "1.0.0",
   "private": true,
-  "description": "YouTube字幕翻译记录管理（纯静态网站，数据保存在访问者浏览器本地）"
+  "description": "YouTube字幕翻译记录管理（Node 服务器 + SQLite，数据保存在服务器上，所有设备共用）",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
 }
