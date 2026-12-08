@@ -19,26 +19,76 @@
 
   function clear() { app.textContent = ''; }
 
-  function api(method, path, body) {
-    var init = { method: method, headers: {} };
-    if (body !== undefined) {
-      init.headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(body);
-    }
-    return fetch(path, init).then(function (res) {
-      if (res.status === 204) return null;
-      return res.text().then(function (t) {
-        var data = null;
-        try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
-        if (!res.ok) {
-          throw new Error((data && data.error) || ('请求失败（' + res.status + '）'));
-        }
-        return data;
+  /* ---------- 浏览器本地存储（IndexedDB） ---------- */
+  var DB_NAME = 'subtitle-translation-records';
+  var STORE = 'records';
+  var dbPromise = null;
+
+  function openDb() {
+    if (!dbPromise) {
+      dbPromise = new Promise(function (resolve, reject) {
+        if (!window.indexedDB) { reject(new Error('当前浏览器不支持本地存储')); return; }
+        var req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = function () {
+          req.result.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { reject(new Error('无法打开本地存储')); };
       });
-    }, function () {
-      throw new Error('网络连接失败，请检查网络后重试');
+      dbPromise.catch(function () { dbPromise = null; });
+    }
+    return dbPromise;
+  }
+
+  // 在一个事务中执行 fn(store)，fn 返回 IDBRequest；事务完成后返回其结果
+  function tx(mode, fn) {
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var t = db.transaction(STORE, mode);
+        var result;
+        var r = fn(t.objectStore(STORE));
+        r.onsuccess = function () { result = r.result; };
+        t.oncomplete = function () { resolve(result); };
+        t.onerror = t.onabort = function () {
+          var e = t.error;
+          reject(new Error(e && e.name === 'QuotaExceededError' ? '浏览器存储空间不足' : '本地存储操作失败'));
+        };
+      });
     });
   }
+
+  var store = {
+    list: function () {
+      return tx('readonly', function (s) { return s.getAll(); }).then(function (all) {
+        return all.map(function (r) {
+          return { id: r.id, name: r.name, url: r.url, mdName: r.mdName, hasMd: !!r.mdText, updatedAt: r.updatedAt };
+        }).sort(function (a, b) {
+          return a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : b.id - a.id;
+        });
+      });
+    },
+    get: function (id) {
+      return tx('readonly', function (s) { return s.get(Number(id)); }).then(function (r) {
+        if (!r) throw new Error('记录不存在');
+        return r;
+      });
+    },
+    create: function (data) {
+      var now = new Date().toISOString();
+      var rec = { name: data.name, url: data.url, mdName: data.mdName, mdText: data.mdText, createdAt: now, updatedAt: now };
+      return tx('readwrite', function (s) { return s.add(rec); });
+    },
+    update: function (id, data) {
+      return store.get(id).then(function (old) {
+        var rec = { id: old.id, name: data.name, url: data.url, mdName: data.mdName, mdText: data.mdText,
+          createdAt: old.createdAt, updatedAt: new Date().toISOString() };
+        return tx('readwrite', function (s) { return s.put(rec); });
+      });
+    },
+    remove: function (id) {
+      return tx('readwrite', function (s) { return s.delete(Number(id)); });
+    }
+  };
 
   function isYoutubeUrl(s) {
     var u;
@@ -89,7 +139,7 @@
     function load() {
       body.textContent = '';
       body.appendChild(el('div', { class: 'notice', text: '加载中…' }));
-      api('GET', '/api/records').then(function (list) {
+      store.list().then(function (list) {
         if (token !== renderToken) return;
         body.textContent = '';
         if (!Array.isArray(list) || !list.length) {
@@ -131,7 +181,7 @@
     function load() {
       holder.textContent = '';
       holder.appendChild(el('div', { class: 'notice', text: '加载中…' }));
-      api('GET', '/api/records/' + encodeURIComponent(id)).then(function (rec) {
+      store.get(id).then(function (rec) {
         if (token !== renderToken) return;
         holder.textContent = '';
         buildForm(holder, rec, token);
@@ -238,7 +288,7 @@
       }
       var payload = { name: nameInput.value.trim(), url: url, mdName: state.mdName, mdText: state.mdText };
       busy(true);
-      var p = rec ? api('PUT', '/api/records/' + encodeURIComponent(rec.id), payload) : api('POST', '/api/records', payload);
+      var p = rec ? store.update(rec.id, payload) : store.create(payload);
       p.then(function () {
         location.hash = '#/';
       }).catch(function (err) {
@@ -254,7 +304,7 @@
         if (!window.confirm('确定要删除这条记录吗？删除后无法恢复。')) return;
         errBox.hidden = true;
         busy(true);
-        api('DELETE', '/api/records/' + encodeURIComponent(rec.id)).then(function () {
+        store.remove(rec.id).then(function () {
           location.hash = '#/';
         }).catch(function (err) {
           if (token !== renderToken) return;
@@ -286,7 +336,7 @@
     function load() {
       holder.textContent = '';
       holder.appendChild(el('div', { class: 'notice', text: '加载中…' }));
-      api('GET', '/api/records/' + encodeURIComponent(id)).then(function (rec) {
+      store.get(id).then(function (rec) {
         if (token !== renderToken) return;
         holder.textContent = '';
         holder.appendChild(el('h1', { class: 'page-title', text: rec.name || '未命名' }));
