@@ -1,0 +1,13 @@
+{
+  "name": "pm-11-youtube-japanese-learning",
+  "version": "1.0.0",
+  "private": true,
+  "description": "YouTube字幕翻译记录管理",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
