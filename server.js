@@ -2,6 +2,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -9,7 +10,7 @@ const DB_FILE = process.env.DATABASE_FILE || path.join(__dirname, 'data', 'app.d
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_MD_BYTES = 2 * 1024 * 1024;
 const MAX_BODY_BYTES = 3 * 1024 * 1024;
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 if (DB_FILE !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(DB_FILE)), { recursive: true });
 const db = new DatabaseSync(DB_FILE);
@@ -24,6 +25,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS records (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 )`);
+db.exec(`CREATE TABLE IF NOT EXISTS highlights (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+  start_offset INTEGER NOT NULL,
+  end_offset INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)`);
 // 以后改表：只用 ALTER TABLE，并按 user_version 只执行一次（绝不删除已有数据）
 const currentVersion = db.prepare('PRAGMA user_version').get().user_version;
 if (currentVersion < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -34,11 +43,18 @@ const stmts = {
   insert: db.prepare('INSERT INTO records (name, url, md_name, md_text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'),
   update: db.prepare('UPDATE records SET name = ?, url = ?, md_name = ?, md_text = ?, updated_at = ? WHERE id = ?'),
   del: db.prepare('DELETE FROM records WHERE id = ?'),
+  highlights: db.prepare('SELECT id, start_offset, end_offset, text, created_at FROM highlights WHERE record_id = ? ORDER BY start_offset, id'),
+  addHighlight: db.prepare('INSERT INTO highlights (record_id, start_offset, end_offset, text, created_at) VALUES (?, ?, ?, ?, ?)'),
+  deleteHighlight: db.prepare('DELETE FROM highlights WHERE record_id = ? AND id = ?'),
+  clearHighlights: db.prepare('DELETE FROM highlights WHERE record_id = ?'),
 };
 
+const digest = (text) => crypto.createHash('sha256').update(text).digest('hex');
+const highlight = (h) => ({ id: Number(h.id), start: h.start_offset, end: h.end_offset, text: h.text, createdAt: h.created_at });
 const full = (r) => ({
   id: Number(r.id), name: r.name, url: r.url, mdName: r.md_name, mdText: r.md_text,
-  createdAt: r.created_at, updatedAt: r.updated_at,
+  createdAt: r.created_at, updatedAt: r.updated_at, mdHash: digest(r.md_text),
+  highlights: stmts.highlights.all(r.id).map(highlight),
 });
 
 class HttpError extends Error {
@@ -106,7 +122,7 @@ function findRecord(idStr) {
 
 async function handleApi(req, res, pathname) {
   const parts = pathname.split('/').filter(Boolean); // ['api', 'records', id?]
-  if (parts[1] !== 'records' || parts.length > 3) throw new HttpError(404, '接口不存在');
+  if (parts[1] !== 'records' || parts.length > 5) throw new HttpError(404, '接口不存在');
   const method = req.method;
   if (parts.length === 2) {
     if (method === 'GET') {
@@ -124,11 +140,35 @@ async function handleApi(req, res, pathname) {
     throw new HttpError(405, '不支持的请求方法');
   }
   const idStr = parts[2];
+  if (parts.length > 3) {
+    if (parts[3] !== 'highlights') throw new HttpError(404, '接口不存在');
+    if (parts.length === 4 && method === 'POST') {
+      let data;
+      try { data = JSON.parse(await readBody(req)); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, '请求内容不是有效的 JSON'); }
+      const row = findRecord(idStr);
+      if (!data || typeof data !== 'object' || Array.isArray(data) || !Number.isSafeInteger(data.start) || !Number.isSafeInteger(data.end) || data.start < 0 || data.end <= data.start || typeof data.text !== 'string' || data.text.length !== data.end - data.start || data.text.length > MAX_MD_BYTES || typeof data.mdHash !== 'string') throw new HttpError(400, '重点位置或文字无效');
+      if (!row.md_text || data.mdHash !== digest(row.md_text)) throw new HttpError(409, '翻译已更改，请刷新后重试');
+      if (stmts.highlights.all(row.id).some((h) => data.start < h.end_offset && data.end > h.start_offset)) throw new HttpError(409, '所选文字与已有重点重叠，请重新选择');
+      const info = stmts.addHighlight.run(row.id, data.start, data.end, data.text, new Date().toISOString());
+      return sendJson(res, 201, highlight(stmts.highlights.all(row.id).find((h) => h.id === Number(info.lastInsertRowid))));
+    }
+    if (parts.length === 5 && method === 'DELETE') {
+      const row = findRecord(idStr);
+      if (!/^[1-9]\d{0,15}$/.test(parts[4]) || !stmts.deleteHighlight.run(row.id, Number(parts[4])).changes) throw new HttpError(404, '重点不存在');
+      return sendJson(res, 200, { ok: true });
+    }
+    throw new HttpError(405, '不支持的请求方法');
+  }
   if (method === 'GET') return sendJson(res, 200, full(findRecord(idStr)));
   if (method === 'PUT') {
     const row = findRecord(idStr);
     const rec = parseRecord(await readBody(req));
-    stmts.update.run(rec.name, rec.url, rec.mdName, rec.mdText, new Date().toISOString(), row.id);
+    db.exec('BEGIN');
+    try {
+      if (row.md_text !== rec.mdText) stmts.clearHighlights.run(row.id);
+      stmts.update.run(rec.name, rec.url, rec.mdName, rec.mdText, new Date().toISOString(), row.id);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
     return sendJson(res, 200, full(stmts.get.get(row.id)));
   }
   if (method === 'DELETE') {

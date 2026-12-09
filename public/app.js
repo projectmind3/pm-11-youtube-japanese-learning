@@ -229,6 +229,8 @@
     form.appendChild(field('翻译文件（.md / .markdown）', 'f-file', [
       el('div', { class: 'file-row' }, [fileInput, pickBtn, removeBtn, fileName]), fileErr]));
 
+    if (rec) form.appendChild(el('div', { class: 'field-hint', text: '替换或移除翻译内容后，该记录的重点将被清除。' }));
+
     var saveBtn = el('button', { type: 'submit', class: 'btn btn-primary', text: '保存' });
     var cancel = el('a', { href: '#/', class: 'btn', text: '取消' });
     var actions = el('div', { class: 'form-actions' }, [saveBtn, cancel]);
@@ -324,6 +326,7 @@
           var body = el('div', { class: 'markdown-body' });
           renderMd(body, rec.mdText);
           holder.appendChild(body);
+          setupHighlights(holder, body, rec, token, load);
         } else {
           holder.appendChild(el('div', { class: 'notice', text: '还没有上传翻译' }));
         }
@@ -335,6 +338,95 @@
       });
     }
     load();
+  }
+
+  function setupHighlights(holder, body, rec, token, reload) {
+    var controls = el('div', { class: 'highlight-controls' });
+    var add = el('button', { type: 'button', class: 'btn btn-primary', text: '加重点', disabled: 'disabled' });
+    var toggle = el('button', { type: 'button', class: 'btn', text: '查看重点' });
+    var hint = el('span', { class: 'field-hint', text: '长按或拖动选择正文文字，再点“加重点”。' });
+    var messages = el('div', { 'aria-live': 'polite' });
+    var panel = el('section', { class: 'highlights-panel', hidden: 'hidden', 'aria-label': '当前记录的重点' });
+    controls.appendChild(add); controls.appendChild(toggle); controls.appendChild(hint);
+    holder.insertBefore(controls, body); holder.insertBefore(messages, body); holder.insertBefore(panel, body);
+    var selected = null;
+    var highlights = rec.highlights || [];
+    var plainText = body.textContent;
+    function selectionChanged() {
+      if (token !== renderToken) { document.removeEventListener('selectionchange', selectionChanged); return; }
+      var sel = window.getSelection();
+      if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+      var range = sel.getRangeAt(0);
+      if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return;
+      var before = document.createRange(); before.selectNodeContents(body); before.setEnd(range.startContainer, range.startOffset);
+      var start = before.toString().length;
+      var text = range.toString();
+      if (!text.trim() || plainText.slice(start, start + text.length) !== text) return;
+      selected = { start: start, end: start + text.length, text: text, mdHash: rec.mdHash };
+      add.disabled = false;
+    }
+    document.addEventListener('selectionchange', selectionChanged);
+    add.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+    function showError(err, retry) {
+      messages.textContent = '';
+      messages.appendChild(errorBox(err.message, retry));
+    }
+    function render() {
+      renderMd(body, rec.mdText);
+      var nodes = []; var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); var node; var offset = 0;
+      while ((node = walker.nextNode())) { nodes.push({ node: node, start: offset, end: offset + node.data.length }); offset += node.data.length; }
+      var valid = {};
+      highlights.forEach(function (h) { valid[h.id] = h.start >= 0 && h.end > h.start && plainText.slice(h.start, h.end) === h.text; });
+      nodes.forEach(function (item) {
+        highlights.filter(function (h) { return valid[h.id] && h.start < item.end && h.end > item.start; }).sort(function (a, b) { return b.start - a.start; }).forEach(function (h) {
+          var start = Math.max(h.start, item.start) - item.start;
+          var end = Math.min(h.end, item.end) - item.start;
+          var part = item.node.splitText(start); part.splitText(end - start);
+          var mark = el('mark', { class: 'highlight-mark', 'data-highlight-id': String(h.id) });
+          part.parentNode.replaceChild(mark, part); mark.appendChild(part);
+        });
+      });
+      toggle.textContent = '查看重点（' + highlights.length + '）';
+      panel.textContent = '';
+      panel.appendChild(el('h2', { text: '当前记录的重点' }));
+      if (!highlights.length) panel.appendChild(el('p', { text: '还没有重点。' }));
+      highlights.forEach(function (h) {
+        var row = el('div', { class: 'highlight-item' });
+        row.appendChild(el('p', { text: h.text }));
+        if (!valid[h.id]) row.appendChild(el('p', { class: 'field-error', text: '这条重点已失效，无法定位，可取消后重新选择。' }));
+        var jump = el('button', { type: 'button', class: 'btn', text: '跳回原文' });
+        jump.disabled = !valid[h.id];
+        jump.addEventListener('click', function () {
+          var target = body.querySelector('[data-highlight-id="' + h.id + '"]');
+          if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); target.setAttribute('tabindex', '-1'); target.focus({ preventScroll: true }); }
+        });
+        var remove = el('button', { type: 'button', class: 'btn', text: '取消重点' });
+        function performRemove() {
+          remove.disabled = true; messages.textContent = '';
+          request('DELETE', API + '/' + rec.id + '/highlights/' + h.id).then(function () {
+            if (token !== renderToken) return;
+            highlights = highlights.filter(function (x) { return x.id !== h.id; }); render();
+          }).catch(function (err) { if (token !== renderToken) return; remove.disabled = false; showError(err, performRemove); });
+        }
+        remove.addEventListener('click', performRemove);
+        row.appendChild(jump); row.appendChild(remove); panel.appendChild(row);
+      });
+    }
+    toggle.addEventListener('click', function () { panel.hidden = !panel.hidden; });
+    function performAdd() {
+      if (!selected) return;
+      var payload = selected; add.disabled = true; messages.textContent = '';
+      request('POST', API + '/' + rec.id + '/highlights', payload).then(function (h) {
+        if (token !== renderToken) return;
+        highlights.push(h); selected = null; window.getSelection().removeAllRanges(); render();
+      }).catch(function (err) {
+        if (token !== renderToken) return;
+        add.disabled = false;
+        showError(err, /翻译已更改|重叠/.test(err.message) ? reload : performAdd);
+      });
+    }
+    add.addEventListener('click', performAdd);
+    render();
   }
 
   /* ---------- 路由 ---------- */
