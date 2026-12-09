@@ -343,17 +343,26 @@
   function setupHighlights(holder, body, rec, token, reload) {
     var controls = el('div', { class: 'highlight-controls' });
     var add = el('button', { type: 'button', class: 'btn btn-primary', text: '加重点', disabled: 'disabled' });
+    var floatingAdd = el('button', { type: 'button', class: 'btn btn-primary highlight-floating-add', text: '加重点', hidden: 'hidden', disabled: 'disabled' });
     var toggle = el('button', { type: 'button', class: 'btn', text: '查看重点' });
     var hint = el('span', { class: 'field-hint', text: '长按或拖动选择正文文字，再点“加重点”。' });
     var messages = el('div', { 'aria-live': 'polite' });
     var panel = el('section', { class: 'highlights-panel', hidden: 'hidden', 'aria-label': '当前记录的重点' });
     controls.appendChild(add); controls.appendChild(toggle); controls.appendChild(hint);
-    holder.insertBefore(controls, body); holder.insertBefore(messages, body); holder.insertBefore(panel, body);
+    holder.insertBefore(controls, body); holder.insertBefore(messages, body); holder.insertBefore(panel, body); holder.appendChild(floatingAdd);
     var selected = null;
+    var adding = false;
     var highlights = rec.highlights || [];
     var plainText = body.textContent;
+    function updateAddButtons() {
+      add.disabled = !selected || adding;
+      floatingAdd.disabled = !selected || adding;
+      floatingAdd.hidden = !selected;
+    }
     function selectionChanged() {
       if (token !== renderToken) { document.removeEventListener('selectionchange', selectionChanged); return; }
+      selected = null;
+      updateAddButtons();
       var sel = window.getSelection();
       if (!sel || !sel.rangeCount || sel.isCollapsed) return;
       var range = sel.getRangeAt(0);
@@ -363,15 +372,18 @@
       var text = range.toString();
       if (!text.trim() || plainText.slice(start, start + text.length) !== text) return;
       selected = { start: start, end: start + text.length, text: text, mdHash: rec.mdHash };
-      add.disabled = false;
+      updateAddButtons();
     }
     document.addEventListener('selectionchange', selectionChanged);
     add.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+    floatingAdd.addEventListener('pointerdown', function (e) { e.preventDefault(); });
     function showError(err, retry) {
       messages.textContent = '';
       messages.appendChild(errorBox(err.message, retry));
     }
     function render() {
+      selected = null;
+      updateAddButtons();
       renderMd(body, rec.mdText);
       var nodes = []; var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); var node; var offset = 0;
       while ((node = walker.nextNode())) { nodes.push({ node: node, start: offset, end: offset + node.data.length }); offset += node.data.length; }
@@ -414,18 +426,19 @@
     }
     toggle.addEventListener('click', function () { panel.hidden = !panel.hidden; });
     function performAdd() {
-      if (!selected) return;
-      var payload = selected; add.disabled = true; messages.textContent = '';
+      if (!selected || adding) return;
+      var payload = selected; adding = true; updateAddButtons(); messages.textContent = '';
       request('POST', API + '/' + rec.id + '/highlights', payload).then(function (h) {
         if (token !== renderToken) return;
-        highlights.push(h); selected = null; window.getSelection().removeAllRanges(); render();
+        adding = false; highlights.push(h); selected = null; window.getSelection().removeAllRanges(); render();
       }).catch(function (err) {
         if (token !== renderToken) return;
-        add.disabled = false;
+        adding = false; updateAddButtons();
         showError(err, /翻译已更改|重叠/.test(err.message) ? reload : performAdd);
       });
     }
     add.addEventListener('click', performAdd);
+    floatingAdd.addEventListener('click', performAdd);
     render();
   }
 
