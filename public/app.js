@@ -425,20 +425,20 @@
       });
     }
     toggle.addEventListener('click', function () { panel.hidden = !panel.hidden; });
-    function performAdd() {
-      if (!selected || adding) return;
-      var payload = selected; adding = true; updateAddButtons(); messages.textContent = '';
+    function performAdd(payload) {
+      if (!payload || adding) return;
+      adding = true; updateAddButtons(); messages.textContent = '';
       request('POST', API + '/' + rec.id + '/highlights', payload).then(function (h) {
         if (token !== renderToken) return;
         adding = false; highlights.push(h); selected = null; window.getSelection().removeAllRanges(); render();
       }).catch(function (err) {
         if (token !== renderToken) return;
         adding = false; updateAddButtons();
-        showError(err, /翻译已更改|重叠/.test(err.message) ? reload : performAdd);
+        showError(err, /翻译已更改|重叠/.test(err.message) ? reload : function () { performAdd(payload); });
       });
     }
-    add.addEventListener('click', performAdd);
-    floatingAdd.addEventListener('click', performAdd);
+    add.addEventListener('click', function () { performAdd(selected); });
+    floatingAdd.addEventListener('click', function () { performAdd(selected); });
     render();
   }
 
